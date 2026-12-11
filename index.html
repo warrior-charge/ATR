@@ -30,6 +30,16 @@
   .error { color: #f87171; }
   .manual input { width: 80px; }
   .hidden { display: none; }
+  .grid { border-collapse: collapse; width: auto; }
+  .grid th { background: #222a34; color: #9fb3c8; text-align: center; font-weight: 600; padding: 4px 6px; border: 1px solid #333c48; }
+  .grid td { padding: 0; border: 1px solid #333c48; text-align: right; }
+  .grid td.rownum { background: #222a34; color: #7b8794; text-align: center; width: 34px; font-size: 12px; }
+  .grid td.calc { padding: 4px 8px; color: #9fb3c8; min-width: 60px; }
+  .grid input { width: 88px; border: none; border-radius: 0; background: transparent; padding: 5px 6px; text-align: right; outline: none; }
+  .grid input.time { width: 70px; text-align: left; }
+  .grid input:focus { background: #0b2a5c; box-shadow: inset 0 0 0 2px #2563eb; }
+  .grid tr.used td.rownum { background: #1e3a8a; color: #fff; }
+  .grid tr.warn td { background: #3b1d1d; }
 </style>
 </head>
 <body>
@@ -61,25 +71,16 @@
     <p class="muted" id="instrumentInfo"></p>
   </div>
 
-  <!-- Input -->
+  <!-- Input grid -->
   <div class="card">
-    <div class="row tabs">
-      <button id="tabPaste" class="active" type="button">Paste candles</button>
-      <button id="tabManual" type="button">Type high / low</button>
-    </div>
-
-    <div id="pastePanel" style="margin-top:10px">
-      <p class="muted">One candle per line: <code>time,high,low</code> or just <code>high,low</code>. A header row is fine. Commas, tabs or spaces all work. Oldest on top, newest at the bottom. Only the last N candles are used.</p>
-      <textarea id="pasteBox" placeholder="time,high,low&#10;15:00,83.25,83.00&#10;15:05,83.10,82.85"></textarea>
-    </div>
-
-    <div id="manualPanel" class="hidden" style="margin-top:10px">
-      <p class="muted">Enter the high and low of the last N candles (1 = oldest).</p>
-      <table class="manual"><thead><tr><th>#</th><th>High</th><th>Low</th></tr></thead><tbody id="manualBody"></tbody></table>
-    </div>
-
+    <h2>Candles (oldest at top, newest at bottom)</h2>
+    <p class="muted">Type like Excel: Tab / Enter / arrow keys move between cells. You can copy a block of cells from Excel, NinjaTrader or Sheets and paste it into any cell. The last N filled rows (blue row numbers) are used for ATR.</p>
+    <table class="grid">
+      <thead><tr><th>#</th><th>Time</th><th>Open</th><th>High</th><th>Low</th><th>Close</th><th>Range</th><th>Ticks</th></tr></thead>
+      <tbody id="gridBody"></tbody>
+    </table>
     <div class="row" style="margin-top:10px">
-      <button id="calcBtn" type="button">Calculate</button>
+      <button id="addRowsBtn" class="secondary" type="button">+ 5 rows</button>
       <button id="sampleBtn" class="secondary" type="button">Load sample (MCL)</button>
       <button id="clearBtn" class="secondary" type="button">Clear</button>
     </div>
@@ -122,11 +123,18 @@ var INSTRUMENTS = {
   ZC:  { name: 'Corn',             tickSize: 0.25,  tickValue: 12.50, decimals: 2 }
 };
 
-var SAMPLE = 'time,high,low\n' +
-  '17:30,82.35,82.05\n17:40,82.10,81.98\n18:00,82.25,82.05\n' +
-  '18:30,82.20,82.08\n19:00,82.60,82.20\n19:15,82.45,82.15';
+// Sample rows: time, open, high, low, close
+var SAMPLE = [
+  ['17:30', '82.30', '82.35', '82.05', '82.10'],
+  ['17:40', '82.10', '82.10', '81.98', '82.05'],
+  ['18:00', '82.05', '82.25', '82.05', '82.20'],
+  ['18:30', '82.20', '82.20', '82.08', '82.15'],
+  ['19:00', '82.20', '82.60', '82.20', '82.40'],
+  ['19:15', '82.40', '82.45', '82.15', '82.20']
+];
 
-var mode = 'paste'; // 'paste' or 'manual'
+var COLS = ['time', 'open', 'high', 'low', 'close']; // editable columns, in order
+var SETTINGS = ['instrument', 'period', 'multA', 'multB', 'contracts', 'lossLimit'];
 
 function $(id) { return document.getElementById(id); }
 
@@ -146,43 +154,32 @@ function init() {
 
   // Remember the last settings between visits
   var saved = JSON.parse(localStorage.getItem('atrSettings') || '{}');
-  ['instrument', 'period', 'multA', 'multB', 'contracts', 'lossLimit'].forEach(function (id) {
+  SETTINGS.forEach(function (id) {
     if (saved[id] !== undefined) $(id).value = saved[id];
   });
 
   showInstrumentInfo();
-  buildManualRows();
+  addRows(12);
 
-  $('instrument').addEventListener('change', function () { showInstrumentInfo(); calculate(true); });
-  $('period').addEventListener('change', function () { buildManualRows(); calculate(true); });
-  ['multA', 'multB', 'contracts', 'lossLimit'].forEach(function (id) {
-    $(id).addEventListener('input', function () { calculate(true); });
+  $('instrument').addEventListener('change', function () { showInstrumentInfo(); calculate(); });
+  SETTINGS.forEach(function (id) {
+    $(id).addEventListener('input', calculate);
   });
-  $('pasteBox').addEventListener('input', function () { calculate(true); });
 
-  $('tabPaste').addEventListener('click', function () { setMode('paste'); });
-  $('tabManual').addEventListener('click', function () { setMode('manual'); });
-  $('calcBtn').addEventListener('click', function () { calculate(false); });
+  $('addRowsBtn').addEventListener('click', function () { addRows(5); });
   $('sampleBtn').addEventListener('click', function () {
     $('instrument').value = 'MCL';
     showInstrumentInfo();
-    setMode('paste');
-    $('pasteBox').value = SAMPLE;
-    calculate(false);
+    clearGrid();
+    writeBlock(SAMPLE, 0, 0);
+    calculate();
   });
-  $('clearBtn').addEventListener('click', function () {
-    $('pasteBox').value = '';
-    buildManualRows();
-    $('resultsCard').classList.add('hidden');
-    $('errorMsg').textContent = '';
-  });
+  $('clearBtn').addEventListener('click', function () { clearGrid(); calculate(); });
 }
 
 function saveSettings() {
   var s = {};
-  ['instrument', 'period', 'multA', 'multB', 'contracts', 'lossLimit'].forEach(function (id) {
-    s[id] = $(id).value;
-  });
+  SETTINGS.forEach(function (id) { s[id] = $(id).value; });
   localStorage.setItem('atrSettings', JSON.stringify(s));
 }
 
@@ -191,62 +188,98 @@ function showInstrumentInfo() {
   $('instrumentInfo').textContent = 'Tick size ' + inst.tickSize + ' = ' + money(inst.tickValue) + ' per contract.';
 }
 
-function setMode(newMode) {
-  mode = newMode;
-  $('tabPaste').classList.toggle('active', mode === 'paste');
-  $('tabManual').classList.toggle('active', mode === 'manual');
-  $('pastePanel').classList.toggle('hidden', mode !== 'paste');
-  $('manualPanel').classList.toggle('hidden', mode !== 'manual');
-  calculate(true);
+// ---------------------------------------------------------------
+// The grid. Each cell is an <input> with data-row and data-col.
+// ---------------------------------------------------------------
+function rowCount() { return $('gridBody').rows.length; }
+
+function cell(row, col) {
+  return document.querySelector('#gridBody input[data-row="' + row + '"][data-col="' + col + '"]');
 }
 
-function buildManualRows() {
-  var n = parseInt($('period').value, 10) || 6;
-  var body = $('manualBody');
-  body.innerHTML = '';
-  for (var i = 1; i <= n; i++) {
+function addRows(count) {
+  var body = $('gridBody');
+  for (var k = 0; k < count; k++) {
+    var r = body.rows.length;
     var tr = document.createElement('tr');
-    tr.innerHTML = '<td>' + i + '</td>' +
-      '<td><input type="number" step="any" class="mHigh"></td>' +
-      '<td><input type="number" step="any" class="mLow"></td>';
+    var html = '<td class="rownum">' + (r + 1) + '</td>';
+    COLS.forEach(function (name, c) {
+      html += '<td><input data-row="' + r + '" data-col="' + c + '"' +
+        (c === 0 ? ' class="time"' : ' inputmode="decimal"') + ' autocomplete="off"></td>';
+    });
+    html += '<td class="calc range"></td><td class="calc ticks"></td>';
+    tr.innerHTML = html;
     body.appendChild(tr);
+    tr.querySelectorAll('input').forEach(function (inp) {
+      inp.addEventListener('keydown', onKeyDown);
+      inp.addEventListener('paste', onPaste);
+      inp.addEventListener('input', calculate);
+      inp.addEventListener('focus', function () { inp.select(); });
+    });
   }
-  body.querySelectorAll('input').forEach(function (inp) {
-    inp.addEventListener('input', function () { calculate(true); });
+}
+
+function clearGrid() {
+  document.querySelectorAll('#gridBody input').forEach(function (inp) { inp.value = ''; });
+}
+
+// Move focus like a spreadsheet. Adds rows when you go past the bottom.
+function moveTo(row, col) {
+  if (col < 0) { col = COLS.length - 1; row--; }
+  if (col >= COLS.length) { col = 0; row++; }
+  if (row < 0) return;
+  if (row >= rowCount()) addRows(5);
+  cell(row, col).focus();
+}
+
+function onKeyDown(e) {
+  var row = parseInt(e.target.dataset.row, 10);
+  var col = parseInt(e.target.dataset.col, 10);
+  if (e.key === 'Enter') { e.preventDefault(); moveTo(e.shiftKey ? row - 1 : row + 1, col); }
+  else if (e.key === 'Tab') { e.preventDefault(); moveTo(row, e.shiftKey ? col - 1 : col + 1); }
+  else if (e.key === 'ArrowDown') { e.preventDefault(); moveTo(row + 1, col); }
+  else if (e.key === 'ArrowUp') { e.preventDefault(); moveTo(row - 1, col); }
+  // Left/right only jump cells when the cursor is at the edge of the text
+  else if (e.key === 'ArrowRight' && e.target.selectionStart === e.target.value.length) { e.preventDefault(); moveTo(row, col + 1); }
+  else if (e.key === 'ArrowLeft' && e.target.selectionEnd === 0) { e.preventDefault(); moveTo(row, col - 1); }
+}
+
+// Paste a block copied from Excel (tab-separated rows) starting at the focused cell.
+// A single value just pastes normally.
+function onPaste(e) {
+  var text = (e.clipboardData || window.clipboardData).getData('text');
+  if (!/[\t\n,]/.test(text.trim())) return; // single value: let the browser handle it
+  e.preventDefault();
+  var rows = text.replace(/\r/g, '').split('\n')
+    .filter(function (line) { return line.trim() !== ''; })
+    .map(function (line) { return line.split(line.indexOf('\t') >= 0 ? '\t' : ','); })
+    .filter(function (parts) { return !isNaN(parseFloat(parts[parts.length - 1])); }); // skip header rows
+  writeBlock(rows, parseInt(e.target.dataset.row, 10), parseInt(e.target.dataset.col, 10));
+  calculate();
+}
+
+function writeBlock(rows, startRow, startCol) {
+  while (rowCount() < startRow + rows.length) addRows(5);
+  rows.forEach(function (parts, i) {
+    parts.forEach(function (value, j) {
+      var target = cell(startRow + i, startCol + j);
+      if (target) target.value = value.trim();
+    });
   });
 }
 
 // ---------------------------------------------------------------
-// Reading candles. Each candle = { time, high, low }
+// Reading candles from the grid. Each candle = { row, time, open, high, low, close }
+// A row counts once it has both a high and a low.
 // ---------------------------------------------------------------
-function readPastedCandles() {
-  var lines = $('pasteBox').value.split(/\r?\n/);
+function readGridCandles() {
   var candles = [];
-  for (var i = 0; i < lines.length; i++) {
-    var line = lines[i].trim();
-    if (line === '') continue;
-    var parts = line.split(/[,\t;]+|\s+/).filter(function (p) { return p !== ''; });
-
-    var time, high, low;
-    if (parts.length >= 3) { time = parts[0]; high = parseFloat(parts[1]); low = parseFloat(parts[2]); }
-    else if (parts.length === 2) { time = ''; high = parseFloat(parts[0]); low = parseFloat(parts[1]); }
-    else continue;
-
-    if (isNaN(high) || isNaN(low)) continue; // header row or junk
-    candles.push({ time: time, high: high, low: low });
-  }
-  return candles;
-}
-
-function readManualCandles() {
-  var highs = document.querySelectorAll('.mHigh');
-  var lows = document.querySelectorAll('.mLow');
-  var candles = [];
-  for (var i = 0; i < highs.length; i++) {
-    var high = parseFloat(highs[i].value);
-    var low = parseFloat(lows[i].value);
+  for (var r = 0; r < rowCount(); r++) {
+    var v = COLS.map(function (name, c) { return cell(r, c).value.trim(); });
+    var high = parseFloat(v[2]);
+    var low = parseFloat(v[3]);
     if (isNaN(high) || isNaN(low)) continue;
-    candles.push({ time: '#' + (i + 1), high: high, low: low });
+    candles.push({ row: r, time: v[0], open: parseFloat(v[1]), high: high, low: low, close: parseFloat(v[4]) });
   }
   return candles;
 }
@@ -259,7 +292,7 @@ function toTicks(priceDistance, tickSize) {
   return Math.round(priceDistance / tickSize);
 }
 
-function calculate(quiet) {
+function calculate() {
   saveSettings();
   var symbol = $('instrument').value;
   var inst = INSTRUMENTS[symbol];
@@ -268,23 +301,36 @@ function calculate(quiet) {
   var lossLimit = parseFloat($('lossLimit').value) || 100;
   var multipliers = [parseFloat($('multA').value) || 2, parseFloat($('multB').value) || 3];
 
-  var all = mode === 'paste' ? readPastedCandles() : readManualCandles();
+  var all = readGridCandles();
   var candles = all.slice(-n); // last N candles only
+
+  // Fill the Range / Ticks columns and colour the rows
+  var body = $('gridBody');
+  for (var r = 0; r < body.rows.length; r++) {
+    body.rows[r].classList.remove('used', 'warn');
+    body.rows[r].querySelector('.range').textContent = '';
+    body.rows[r].querySelector('.ticks').textContent = '';
+  }
+  var warnings = [];
+  all.forEach(function (c) {
+    var tr = body.rows[c.row];
+    var ticks = toTicks(c.high - c.low, inst.tickSize);
+    tr.querySelector('.range').textContent = (ticks * inst.tickSize).toFixed(inst.decimals);
+    tr.querySelector('.ticks').textContent = ticks;
+    if (candles.indexOf(c) >= 0) tr.classList.add('used');
+    var bad = c.high < c.low ||
+      (!isNaN(c.open) && (c.open > c.high || c.open < c.low)) ||
+      (!isNaN(c.close) && (c.close > c.high || c.close < c.low));
+    if (bad) { tr.classList.add('warn'); warnings.push(c.row + 1); }
+  });
 
   $('errorMsg').textContent = '';
   if (candles.length === 0) {
     $('resultsCard').classList.add('hidden');
-    if (!quiet) $('errorMsg').textContent = 'No candles found. Paste rows like 15:00,83.25,83.00 or type highs and lows.';
     return;
   }
-
-  // Check every candle has high >= low
-  for (var i = 0; i < candles.length; i++) {
-    if (candles[i].high < candles[i].low) {
-      $('resultsCard').classList.add('hidden');
-      $('errorMsg').textContent = 'Candle ' + (candles[i].time || (i + 1)) + ' has a high below its low. Check the columns (time, high, low).';
-      return;
-    }
+  if (warnings.length) {
+    $('errorMsg').textContent = 'Check row ' + warnings.join(', ') + ': the high must be the top and the low the bottom (open and close sit between them).';
   }
 
   // ATR = average of (high - low) in ticks
@@ -293,7 +339,7 @@ function calculate(quiet) {
   candles.forEach(function (c) {
     var ticks = toTicks(c.high - c.low, inst.tickSize);
     totalTicks += ticks;
-    candleRows += '<tr><td>' + (c.time || '') + '</td><td>' + c.high.toFixed(inst.decimals) +
+    candleRows += '<tr><td>' + (c.time || 'Row ' + (c.row + 1)) + '</td><td>' + c.high.toFixed(inst.decimals) +
       '</td><td>' + c.low.toFixed(inst.decimals) + '</td><td>' +
       (ticks * inst.tickSize).toFixed(inst.decimals) + '</td><td>' + ticks + '</td></tr>';
   });
