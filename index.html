@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ATR Calculator</title>
+<style>
+  body { font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background: #111418; color: #e6e6e6; margin: 0; padding: 16px; }
+  h1 { font-size: 20px; margin: 0 0 12px; }
+  h2 { font-size: 15px; margin: 0 0 8px; color: #9fb3c8; }
+  .wrap { max-width: 900px; margin: 0 auto; display: grid; gap: 12px; }
+  .card { background: #1a1f26; border: 1px solid #2a313b; border-radius: 8px; padding: 12px; }
+  .row { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; }
+  label { display: flex; flex-direction: column; font-size: 12px; color: #9fb3c8; gap: 4px; }
+  input, select, textarea, button { font: inherit; background: #0d1014; color: #e6e6e6; border: 1px solid #333c48; border-radius: 6px; padding: 6px 8px; }
+  input[type=number] { width: 90px; }
+  textarea { width: 100%; box-sizing: border-box; min-height: 130px; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 13px; }
+  button { cursor: pointer; background: #2563eb; border-color: #2563eb; }
+  button.secondary { background: #0d1014; border-color: #333c48; }
+  .tabs button { background: #0d1014; border-color: #333c48; }
+  .tabs button.active { background: #2563eb; border-color: #2563eb; }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; }
+  th, td { text-align: right; padding: 4px 8px; border-bottom: 1px solid #2a313b; }
+  th:first-child, td:first-child { text-align: left; }
+  .big { font-size: 26px; font-weight: 600; }
+  .stats { display: flex; flex-wrap: wrap; gap: 24px; }
+  .ok { color: #4ade80; }
+  .bad { color: #f87171; font-weight: 600; }
+  .muted { color: #7b8794; font-size: 12px; }
+  .error { color: #f87171; }
+  .manual input { width: 80px; }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>ATR Calculator</h1>
+
+  <!-- Settings -->
+  <div class="card">
+    <div class="row">
+      <label>Instrument
+        <select id="instrument"></select>
+      </label>
+      <label>Candles (N)
+        <input type="number" id="period" value="6" min="1" max="50">
+      </label>
+      <label>Stop multiple A
+        <input type="number" id="multA" value="2" step="0.5" min="0.5">
+      </label>
+      <label>Stop multiple B
+        <input type="number" id="multB" value="3" step="0.5" min="0.5">
+      </label>
+      <label>Contracts
+        <input type="number" id="contracts" value="1" min="1">
+      </label>
+      <label>Daily loss limit ($)
+        <input type="number" id="lossLimit" value="100" min="1">
+      </label>
+    </div>
+    <p class="muted" id="instrumentInfo"></p>
+  </div>
+
+  <!-- Input -->
+  <div class="card">
+    <div class="row tabs">
+      <button id="tabPaste" class="active" type="button">Paste candles</button>
+      <button id="tabManual" type="button">Type high / low</button>
+    </div>
+
+    <div id="pastePanel" style="margin-top:10px">
+      <p class="muted">One candle per line: <code>time,high,low</code> or just <code>high,low</code>. A header row is fine. Commas, tabs or spaces all work. Oldest on top, newest at the bottom. Only the last N candles are used.</p>
+      <textarea id="pasteBox" placeholder="time,high,low&#10;15:00,83.25,83.00&#10;15:05,83.10,82.85"></textarea>
+    </div>
+
+    <div id="manualPanel" class="hidden" style="margin-top:10px">
+      <p class="muted">Enter the high and low of the last N candles (1 = oldest).</p>
+      <table class="manual"><thead><tr><th>#</th><th>High</th><th>Low</th></tr></thead><tbody id="manualBody"></tbody></table>
+    </div>
+
+    <div class="row" style="margin-top:10px">
+      <button id="calcBtn" type="button">Calculate</button>
+      <button id="sampleBtn" class="secondary" type="button">Load sample (MCL)</button>
+      <button id="clearBtn" class="secondary" type="button">Clear</button>
+    </div>
+    <p id="errorMsg" class="error"></p>
+  </div>
+
+  <!-- Results -->
+  <div class="card hidden" id="resultsCard">
+    <h2>ATR</h2>
+    <div class="stats">
+      <div><div class="muted">Price</div><div class="big" id="atrPrice"></div></div>
+      <div><div class="muted">Ticks</div><div class="big" id="atrTicks"></div></div>
+      <div><div class="muted">Dollars (per contract)</div><div class="big" id="atrDollars"></div></div>
+    </div>
+
+    <h2 style="margin-top:16px">Suggested stops</h2>
+    <table>
+      <thead><tr><th>Stop</th><th>Price distance</th><th>Ticks</th><th>Risk ($)</th><th>vs. limit</th></tr></thead>
+      <tbody id="stopBody"></tbody>
+    </table>
+    <p class="muted" id="maxStopInfo"></p>
+
+    <h2 style="margin-top:16px">Candles used</h2>
+    <table>
+      <thead><tr><th>Time</th><th>High</th><th>Low</th><th>Range</th><th>Ticks</th></tr></thead>
+      <tbody id="candleBody"></tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+// ---------------------------------------------------------------
+// Instrument specs: tick size (price) and dollar value of one tick
+// ---------------------------------------------------------------
+var INSTRUMENTS = {
+  MCL: { name: 'Micro Crude Oil',  tickSize: 0.01,  tickValue: 1.00,  decimals: 2 },
+  CL:  { name: 'Crude Oil',        tickSize: 0.01,  tickValue: 10.00, decimals: 2 },
+  LE:  { name: 'Live Cattle',      tickSize: 0.025, tickValue: 10.00, decimals: 3 },
+  HE:  { name: 'Lean Hogs',        tickSize: 0.025, tickValue: 10.00, decimals: 3 },
+  ZC:  { name: 'Corn',             tickSize: 0.25,  tickValue: 12.50, decimals: 2 }
+};
+
+var SAMPLE = 'time,high,low\n' +
+  '17:30,82.35,82.05\n17:40,82.10,81.98\n18:00,82.25,82.05\n' +
+  '18:30,82.20,82.08\n19:00,82.60,82.20\n19:15,82.45,82.15';
+
+var mode = 'paste'; // 'paste' or 'manual'
+
+function $(id) { return document.getElementById(id); }
+
+function money(n) { return '$' + n.toFixed(2); }
+
+// ---------------------------------------------------------------
+// Setup
+// ---------------------------------------------------------------
+function init() {
+  var select = $('instrument');
+  for (var symbol in INSTRUMENTS) {
+    var opt = document.createElement('option');
+    opt.value = symbol;
+    opt.textContent = symbol + ' - ' + INSTRUMENTS[symbol].name;
+    select.appendChild(opt);
+  }
+
+  // Remember the last settings between visits
+  var saved = JSON.parse(localStorage.getItem('atrSettings') || '{}');
+  ['instrument', 'period', 'multA', 'multB', 'contracts', 'lossLimit'].forEach(function (id) {
+    if (saved[id] !== undefined) $(id).value = saved[id];
+  });
+
+  showInstrumentInfo();
+  buildManualRows();
+
+  $('instrument').addEventListener('change', function () { showInstrumentInfo(); calculate(true); });
+  $('period').addEventListener('change', function () { buildManualRows(); calculate(true); });
+  ['multA', 'multB', 'contracts', 'lossLimit'].forEach(function (id) {
+    $(id).addEventListener('input', function () { calculate(true); });
+  });
+  $('pasteBox').addEventListener('input', function () { calculate(true); });
+
+  $('tabPaste').addEventListener('click', function () { setMode('paste'); });
+  $('tabManual').addEventListener('click', function () { setMode('manual'); });
+  $('calcBtn').addEventListener('click', function () { calculate(false); });
+  $('sampleBtn').addEventListener('click', function () {
+    $('instrument').value = 'MCL';
+    showInstrumentInfo();
+    setMode('paste');
+    $('pasteBox').value = SAMPLE;
+    calculate(false);
+  });
+  $('clearBtn').addEventListener('click', function () {
+    $('pasteBox').value = '';
+    buildManualRows();
+    $('resultsCard').classList.add('hidden');
+    $('errorMsg').textContent = '';
+  });
+}
+
+function saveSettings() {
+  var s = {};
+  ['instrument', 'period', 'multA', 'multB', 'contracts', 'lossLimit'].forEach(function (id) {
+    s[id] = $(id).value;
+  });
+  localStorage.setItem('atrSettings', JSON.stringify(s));
+}
+
+function showInstrumentInfo() {
+  var inst = INSTRUMENTS[$('instrument').value];
+  $('instrumentInfo').textContent = 'Tick size ' + inst.tickSize + ' = ' + money(inst.tickValue) + ' per contract.';
+}
+
+function setMode(newMode) {
+  mode = newMode;
+  $('tabPaste').classList.toggle('active', mode === 'paste');
+  $('tabManual').classList.toggle('active', mode === 'manual');
+  $('pastePanel').classList.toggle('hidden', mode !== 'paste');
+  $('manualPanel').classList.toggle('hidden', mode !== 'manual');
+  calculate(true);
+}
+
+function buildManualRows() {
+  var n = parseInt($('period').value, 10) || 6;
+  var body = $('manualBody');
+  body.innerHTML = '';
+  for (var i = 1; i <= n; i++) {
+    var tr = document.createElement('tr');
+    tr.innerHTML = '<td>' + i + '</td>' +
+      '<td><input type="number" step="any" class="mHigh"></td>' +
+      '<td><input type="number" step="any" class="mLow"></td>';
+    body.appendChild(tr);
+  }
+  body.querySelectorAll('input').forEach(function (inp) {
+    inp.addEventListener('input', function () { calculate(true); });
+  });
+}
+
+// ---------------------------------------------------------------
+// Reading candles. Each candle = { time, high, low }
+// ---------------------------------------------------------------
+function readPastedCandles() {
+  var lines = $('pasteBox').value.split(/\r?\n/);
+  var candles = [];
+  for (var i = 0; i < lines.length; i++) {
+    var line = lines[i].trim();
+    if (line === '') continue;
+    var parts = line.split(/[,\t;]+|\s+/).filter(function (p) { return p !== ''; });
+
+    var time, high, low;
+    if (parts.length >= 3) { time = parts[0]; high = parseFloat(parts[1]); low = parseFloat(parts[2]); }
+    else if (parts.length === 2) { time = ''; high = parseFloat(parts[0]); low = parseFloat(parts[1]); }
+    else continue;
+
+    if (isNaN(high) || isNaN(low)) continue; // header row or junk
+    candles.push({ time: time, high: high, low: low });
+  }
+  return candles;
+}
+
+function readManualCandles() {
+  var highs = document.querySelectorAll('.mHigh');
+  var lows = document.querySelectorAll('.mLow');
+  var candles = [];
+  for (var i = 0; i < highs.length; i++) {
+    var high = parseFloat(highs[i].value);
+    var low = parseFloat(lows[i].value);
+    if (isNaN(high) || isNaN(low)) continue;
+    candles.push({ time: '#' + (i + 1), high: high, low: low });
+  }
+  return candles;
+}
+
+// ---------------------------------------------------------------
+// Core math
+// ---------------------------------------------------------------
+// Ticks in a price distance, rounded to a whole tick (avoids 0.1+0.2 float noise)
+function toTicks(priceDistance, tickSize) {
+  return Math.round(priceDistance / tickSize);
+}
+
+function calculate(quiet) {
+  saveSettings();
+  var symbol = $('instrument').value;
+  var inst = INSTRUMENTS[symbol];
+  var n = parseInt($('period').value, 10) || 6;
+  var contracts = parseInt($('contracts').value, 10) || 1;
+  var lossLimit = parseFloat($('lossLimit').value) || 100;
+  var multipliers = [parseFloat($('multA').value) || 2, parseFloat($('multB').value) || 3];
+
+  var all = mode === 'paste' ? readPastedCandles() : readManualCandles();
+  var candles = all.slice(-n); // last N candles only
+
+  $('errorMsg').textContent = '';
+  if (candles.length === 0) {
+    $('resultsCard').classList.add('hidden');
+    if (!quiet) $('errorMsg').textContent = 'No candles found. Paste rows like 15:00,83.25,83.00 or type highs and lows.';
+    return;
+  }
+
+  // Check every candle has high >= low
+  for (var i = 0; i < candles.length; i++) {
+    if (candles[i].high < candles[i].low) {
+      $('resultsCard').classList.add('hidden');
+      $('errorMsg').textContent = 'Candle ' + (candles[i].time || (i + 1)) + ' has a high below its low. Check the columns (time, high, low).';
+      return;
+    }
+  }
+
+  // ATR = average of (high - low) in ticks
+  var totalTicks = 0;
+  var candleRows = '';
+  candles.forEach(function (c) {
+    var ticks = toTicks(c.high - c.low, inst.tickSize);
+    totalTicks += ticks;
+    candleRows += '<tr><td>' + (c.time || '') + '</td><td>' + c.high.toFixed(inst.decimals) +
+      '</td><td>' + c.low.toFixed(inst.decimals) + '</td><td>' +
+      (ticks * inst.tickSize).toFixed(inst.decimals) + '</td><td>' + ticks + '</td></tr>';
+  });
+
+  var atrTicks = totalTicks / candles.length;
+  var atrPrice = atrTicks * inst.tickSize;
+  var atrDollars = atrTicks * inst.tickValue * contracts;
+
+  $('atrPrice').textContent = atrPrice.toFixed(inst.decimals + 1);
+  $('atrTicks').textContent = atrTicks.toFixed(1);
+  $('atrDollars').textContent = money(atrDollars);
+
+  // Stops: round UP to a whole tick so the stop is never tighter than the multiple
+  var stopRows = '';
+  multipliers.forEach(function (m) {
+    var stopTicks = Math.ceil(atrTicks * m - 1e-9);
+    var stopDollars = stopTicks * inst.tickValue * contracts;
+    var over = stopDollars > lossLimit;
+    stopRows += '<tr><td>' + m + 'x ATR</td><td>' + (stopTicks * inst.tickSize).toFixed(inst.decimals) +
+      '</td><td>' + stopTicks + '</td><td>' + money(stopDollars) + '</td><td class="' + (over ? 'bad' : 'ok') + '">' +
+      (over ? 'OVER $' + lossLimit + ' limit' : 'OK') + '</td></tr>';
+  });
+  $('stopBody').innerHTML = stopRows;
+
+  var maxTicks = Math.floor(lossLimit / (inst.tickValue * contracts));
+  var maxMult = atrTicks > 0 ? (maxTicks / atrTicks).toFixed(1) : '-';
+  $('maxStopInfo').textContent = 'Biggest stop that fits the ' + money(lossLimit) + ' limit: ' + maxTicks +
+    ' ticks (' + (maxTicks * inst.tickSize).toFixed(inst.decimals) + ' in price), which is ' + maxMult + 'x ATR.' +
+    (candles.length < n ? ' Note: only ' + candles.length + ' of ' + n + ' candles entered.' : '');
+
+  $('candleBody').innerHTML = candleRows;
+  $('resultsCard').classList.remove('hidden');
+}
+
+init();
+</script>
+</body>
+</html>
