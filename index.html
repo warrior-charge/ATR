@@ -5,41 +5,38 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ATR Calculator</title>
 <style>
-  body { font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background: #111418; color: #e6e6e6; margin: 0; padding: 16px; }
+  :root { color-scheme: light; }
+  body { font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background: #f4f6f9; color: #1f2933; margin: 0; padding: 16px; }
   h1 { font-size: 20px; margin: 0 0 12px; }
-  h2 { font-size: 15px; margin: 0 0 8px; color: #9fb3c8; }
+  h2 { font-size: 15px; margin: 0 0 8px; color: #3e4c59; }
   .wrap { max-width: 900px; margin: 0 auto; display: grid; gap: 12px; }
-  .card { background: #1a1f26; border: 1px solid #2a313b; border-radius: 8px; padding: 12px; }
+  .card { background: #ffffff; border: 1px solid #d9dee5; border-radius: 8px; padding: 12px; }
   .row { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; }
-  label { display: flex; flex-direction: column; font-size: 12px; color: #9fb3c8; gap: 4px; }
-  input, select, textarea, button { font: inherit; background: #0d1014; color: #e6e6e6; border: 1px solid #333c48; border-radius: 6px; padding: 6px 8px; }
+  label { display: flex; flex-direction: column; font-size: 12px; color: #52606d; gap: 4px; }
+  input, select, button { font: inherit; background: #ffffff; color: #1f2933; border: 1px solid #c3cad3; border-radius: 6px; padding: 6px 8px; }
   input[type=number] { width: 90px; }
-  textarea { width: 100%; box-sizing: border-box; min-height: 130px; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 13px; }
-  button { cursor: pointer; background: #2563eb; border-color: #2563eb; }
-  button.secondary { background: #0d1014; border-color: #333c48; }
-  .tabs button { background: #0d1014; border-color: #333c48; }
-  .tabs button.active { background: #2563eb; border-color: #2563eb; }
+  button { cursor: pointer; background: #2563eb; border-color: #2563eb; color: #ffffff; }
+  button.secondary { background: #ffffff; border-color: #c3cad3; color: #1f2933; }
   table { border-collapse: collapse; width: 100%; font-size: 14px; }
-  th, td { text-align: right; padding: 4px 8px; border-bottom: 1px solid #2a313b; }
+  th, td { text-align: right; padding: 4px 8px; border-bottom: 1px solid #e4e7eb; }
   th:first-child, td:first-child { text-align: left; }
   .big { font-size: 26px; font-weight: 600; }
   .stats { display: flex; flex-wrap: wrap; gap: 24px; }
-  .ok { color: #4ade80; }
-  .bad { color: #f87171; font-weight: 600; }
-  .muted { color: #7b8794; font-size: 12px; }
-  .error { color: #f87171; }
-  .manual input { width: 80px; }
+  .ok { color: #15803d; font-weight: 600; }
+  .bad { color: #dc2626; font-weight: 600; }
+  .muted { color: #616e7c; font-size: 12px; }
+  .error { color: #dc2626; }
   .hidden { display: none; }
   .grid { border-collapse: collapse; width: auto; }
-  .grid th { background: #222a34; color: #9fb3c8; text-align: center; font-weight: 600; padding: 4px 6px; border: 1px solid #333c48; }
-  .grid td { padding: 0; border: 1px solid #333c48; text-align: right; }
-  .grid td.rownum { background: #222a34; color: #7b8794; text-align: center; width: 34px; font-size: 12px; }
-  .grid td.calc { padding: 4px 8px; color: #9fb3c8; min-width: 60px; }
+  .grid th { background: #eef1f5; color: #3e4c59; text-align: center; font-weight: 600; padding: 4px 6px; border: 1px solid #c3cad3; }
+  .grid td { padding: 0; border: 1px solid #c3cad3; text-align: right; background: #ffffff; }
+  .grid td.rownum { background: #eef1f5; color: #616e7c; text-align: center; width: 34px; font-size: 12px; }
+  .grid td.calc { padding: 4px 8px; color: #52606d; min-width: 60px; background: #f8f9fb; }
   .grid input { width: 88px; border: none; border-radius: 0; background: transparent; padding: 5px 6px; text-align: right; outline: none; }
   .grid input.time { width: 70px; text-align: left; }
-  .grid input:focus { background: #0b2a5c; box-shadow: inset 0 0 0 2px #2563eb; }
-  .grid tr.used td.rownum { background: #1e3a8a; color: #fff; }
-  .grid tr.warn td { background: #3b1d1d; }
+  .grid input:focus { background: #e8f0fe; box-shadow: inset 0 0 0 2px #2563eb; }
+  .grid tr.used td.rownum { background: #2563eb; color: #ffffff; }
+  .grid tr.warn td { background: #fde8e8; }
 </style>
 </head>
 <body>
@@ -74,7 +71,7 @@
   <!-- Input grid -->
   <div class="card">
     <h2>Candles (oldest at top, newest at bottom)</h2>
-    <p class="muted">Type like Excel: Tab / Enter / arrow keys move between cells. You can copy a block of cells from Excel, NinjaTrader or Sheets and paste it into any cell. The last N filled rows (blue row numbers) are used for ATR.</p>
+    <p class="muted">Type a price with 2 decimals (e.g. 82.35, or 3 for LE/HE like 221.275) and it jumps to the next cell on its own. After Close it goes to the next row. Time jumps once you type H:MM. Tab / Enter / arrow keys also work. You can copy a block of cells from Excel, NinjaTrader or Sheets and paste it into any cell. The last N filled rows (blue row numbers) are used for ATR.</p>
     <table class="grid">
       <thead><tr><th>#</th><th>Time</th><th>Open</th><th>High</th><th>Low</th><th>Close</th><th>Range</th><th>Ticks</th></tr></thead>
       <tbody id="gridBody"></tbody>
@@ -213,7 +210,8 @@ function addRows(count) {
     tr.querySelectorAll('input').forEach(function (inp) {
       inp.addEventListener('keydown', onKeyDown);
       inp.addEventListener('paste', onPaste);
-      inp.addEventListener('input', calculate);
+      inp.addEventListener('input', onCellInput);
+      inp.addEventListener('blur', function () { formatPrice(inp); });
       inp.addEventListener('focus', function () { inp.select(); });
     });
   }
@@ -230,6 +228,33 @@ function moveTo(row, col) {
   if (row < 0) return;
   if (row >= rowCount()) addRows(5);
   cell(row, col).focus();
+}
+
+// Price cells always show 2 decimals (LE / HE use 3 because their tick is 0.025)
+function priceDecimals() { return INSTRUMENTS[$('instrument').value].decimals; }
+
+function formatPrice(inp) {
+  if (inp.dataset.col === '0') return; // time column is left as typed
+  var n = parseFloat(inp.value);
+  if (!isNaN(n)) inp.value = n.toFixed(priceDecimals());
+}
+
+// As soon as a cell is complete, format it and jump to the next cell.
+// Price: complete once it has all its decimals (82.35). Time: complete at H:MM (9:05).
+// After Close the next cell is Time on the next row.
+function onCellInput(e) {
+  var inp = e.target;
+  var col = parseInt(inp.dataset.col, 10);
+  var row = parseInt(inp.dataset.row, 10);
+  var v = inp.value.trim();
+  var complete = col === 0
+    ? /^\d{1,2}:\d{2}$/.test(v)
+    : new RegExp('^-?\\d+\\.\\d{' + priceDecimals() + '}$').test(v);
+  calculate();
+  if (complete) {
+    formatPrice(inp);
+    moveTo(row, col + 1);
+  }
 }
 
 function onKeyDown(e) {
@@ -263,7 +288,7 @@ function writeBlock(rows, startRow, startCol) {
   rows.forEach(function (parts, i) {
     parts.forEach(function (value, j) {
       var target = cell(startRow + i, startCol + j);
-      if (target) target.value = value.trim();
+      if (target) { target.value = value.trim(); formatPrice(target); }
     });
   });
 }
