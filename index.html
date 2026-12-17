@@ -71,9 +71,9 @@
   <!-- Input grid -->
   <div class="card">
     <h2>Candles (oldest at top, newest at bottom)</h2>
-    <p class="muted">Type a price with 2 decimals (e.g. 82.35, or 3 for LE/HE like 221.275) and it jumps to the next cell on its own. After Close it goes to the next row. Time jumps once you type H:MM. Tab / Enter / arrow keys also work. You can copy a block of cells from Excel, NinjaTrader or Sheets and paste it into any cell. The last N filled rows (blue row numbers) are used for ATR.</p>
+    <p class="muted">Type a price with 2 decimals (e.g. 82.35, or 3 for LE/HE like 221.275) and it jumps to the next cell on its own. Time jumps once you type H:MM. Volume has no fixed length, so press Enter after it to go to the next row. Tab / Enter / arrow keys also work. You can copy a block of cells from Excel, NinjaTrader or Sheets and paste it into any cell. The last N filled rows (blue row numbers) are used for ATR.</p>
     <table class="grid">
-      <thead><tr><th>#</th><th>Time</th><th>Open</th><th>High</th><th>Low</th><th>Close</th><th>Range</th><th>Ticks</th></tr></thead>
+      <thead><tr><th>#</th><th>Time</th><th>Open</th><th>High</th><th>Low</th><th>Close</th><th>Volume</th><th>Range</th><th>Ticks</th><th>VWAP</th></tr></thead>
       <tbody id="gridBody"></tbody>
     </table>
     <div class="row" style="margin-top:10px">
@@ -86,7 +86,15 @@
 
   <!-- Results -->
   <div class="card hidden" id="resultsCard">
-    <h2>ATR</h2>
+    <h2>VWAP</h2>
+    <div class="stats">
+      <div><div class="muted">VWAP</div><div class="big" id="vwapValue"></div></div>
+      <div><div class="muted">Last close</div><div class="big" id="lastClose"></div></div>
+    </div>
+    <p id="vwapSide" style="font-size:18px; font-weight:600; margin:8px 0 0"></p>
+    <p class="muted">VWAP = the average price, weighted by volume, from the first row down. Put the session's first candle in row 1.</p>
+
+    <h2 style="margin-top:16px">ATR</h2>
     <div class="stats">
       <div><div class="muted">Price</div><div class="big" id="atrPrice"></div></div>
       <div><div class="muted">Ticks</div><div class="big" id="atrTicks"></div></div>
@@ -122,15 +130,16 @@ var INSTRUMENTS = {
 
 // Sample rows: time, open, high, low, close
 var SAMPLE = [
-  ['17:30', '82.30', '82.35', '82.05', '82.10'],
-  ['17:40', '82.10', '82.10', '81.98', '82.05'],
-  ['18:00', '82.05', '82.25', '82.05', '82.20'],
-  ['18:30', '82.20', '82.20', '82.08', '82.15'],
-  ['19:00', '82.20', '82.60', '82.20', '82.40'],
-  ['19:15', '82.40', '82.45', '82.15', '82.20']
+  ['17:30', '82.30', '82.35', '82.05', '82.10', '1200'],
+  ['17:40', '82.10', '82.10', '81.98', '82.05', '950'],
+  ['18:00', '82.05', '82.25', '82.05', '82.20', '800'],
+  ['18:30', '82.20', '82.20', '82.08', '82.15', '600'],
+  ['19:00', '82.20', '82.60', '82.20', '82.40', '1500'],
+  ['19:15', '82.40', '82.45', '82.15', '82.20', '900']
 ];
 
-var COLS = ['time', 'open', 'high', 'low', 'close']; // editable columns, in order
+var COLS = ['time', 'open', 'high', 'low', 'close', 'volume']; // editable columns, in order
+var VOL_COL = 5; // volume column index
 var SETTINGS = ['instrument', 'period', 'multA', 'multB', 'contracts', 'lossLimit'];
 
 function $(id) { return document.getElementById(id); }
@@ -202,9 +211,9 @@ function addRows(count) {
     var html = '<td class="rownum">' + (r + 1) + '</td>';
     COLS.forEach(function (name, c) {
       html += '<td><input data-row="' + r + '" data-col="' + c + '"' +
-        (c === 0 ? ' class="time"' : ' inputmode="decimal"') + ' autocomplete="off"></td>';
+        (c === 0 ? ' class="time"' : (c === VOL_COL ? ' inputmode="numeric"' : ' inputmode="decimal"')) + ' autocomplete="off"></td>';
     });
-    html += '<td class="calc range"></td><td class="calc ticks"></td>';
+    html += '<td class="calc range"></td><td class="calc ticks"></td><td class="calc vwap"></td>';
     tr.innerHTML = html;
     body.appendChild(tr);
     tr.querySelectorAll('input').forEach(function (inp) {
@@ -235,6 +244,7 @@ function priceDecimals() { return INSTRUMENTS[$('instrument').value].decimals; }
 
 function formatPrice(inp) {
   if (inp.dataset.col === '0') return; // time column is left as typed
+  if (inp.dataset.col === String(VOL_COL)) { inp.value = inp.value.replace(/[,\s]/g, ''); return; } // volume: whole number, no decimals
   var n = parseFloat(inp.value);
   if (!isNaN(n)) inp.value = n.toFixed(priceDecimals());
 }
@@ -247,8 +257,8 @@ function onCellInput(e) {
   var col = parseInt(inp.dataset.col, 10);
   var row = parseInt(inp.dataset.row, 10);
   var v = inp.value.trim();
-  var complete = col === 0
-    ? /^\d{1,2}:\d{2}$/.test(v)
+  var complete = col === VOL_COL ? false // volume: press Enter to move on
+    : col === 0 ? /^\d{1,2}:\d{2}$/.test(v)
     : new RegExp('^-?\\d+\\.\\d{' + priceDecimals() + '}$').test(v);
   calculate();
   if (complete) {
@@ -260,7 +270,8 @@ function onCellInput(e) {
 function onKeyDown(e) {
   var row = parseInt(e.target.dataset.row, 10);
   var col = parseInt(e.target.dataset.col, 10);
-  if (e.key === 'Enter') { e.preventDefault(); moveTo(e.shiftKey ? row - 1 : row + 1, col); }
+  if (e.key === 'Enter' && col === VOL_COL && !e.shiftKey) { e.preventDefault(); moveTo(row + 1, 0); } // after volume: next row
+  else if (e.key === 'Enter') { e.preventDefault(); moveTo(e.shiftKey ? row - 1 : row + 1, col); }
   else if (e.key === 'Tab') { e.preventDefault(); moveTo(row, e.shiftKey ? col - 1 : col + 1); }
   else if (e.key === 'ArrowDown') { e.preventDefault(); moveTo(row + 1, col); }
   else if (e.key === 'ArrowUp') { e.preventDefault(); moveTo(row - 1, col); }
@@ -304,7 +315,7 @@ function readGridCandles() {
     var high = parseFloat(v[2]);
     var low = parseFloat(v[3]);
     if (isNaN(high) || isNaN(low)) continue;
-    candles.push({ row: r, time: v[0], open: parseFloat(v[1]), high: high, low: low, close: parseFloat(v[4]) });
+    candles.push({ row: r, time: v[0], open: parseFloat(v[1]), high: high, low: low, close: parseFloat(v[4]), volume: parseFloat(v[5].replace(/,/g, '')) });
   }
   return candles;
 }
@@ -315,6 +326,23 @@ function readGridCandles() {
 // Ticks in a price distance, rounded to a whole tick (avoids 0.1+0.2 float noise)
 function toTicks(priceDistance, tickSize) {
   return Math.round(priceDistance / tickSize);
+}
+
+function showVwap(vwap, lastClose, inst) {
+  var side = $('vwapSide');
+  if (isNaN(vwap)) {
+    $('vwapValue').textContent = '-';
+    $('lastClose').textContent = isNaN(lastClose) ? '-' : lastClose.toFixed(inst.decimals);
+    side.textContent = 'Add Close and Volume to see VWAP.';
+    side.style.color = '#616e7c';
+    return;
+  }
+  $('vwapValue').textContent = vwap.toFixed(inst.decimals);
+  $('lastClose').textContent = lastClose.toFixed(inst.decimals);
+  var diffTicks = toTicks(lastClose - vwap, inst.tickSize);
+  if (diffTicks > 0) { side.textContent = 'Price above VWAP (+' + diffTicks + ' ticks) = look for buys only'; side.style.color = '#15803d'; }
+  else if (diffTicks < 0) { side.textContent = 'Price below VWAP (' + diffTicks + ' ticks) = look for sells only'; side.style.color = '#dc2626'; }
+  else { side.textContent = 'Price on VWAP = no edge, wait'; side.style.color = '#616e7c'; }
 }
 
 function calculate() {
@@ -335,10 +363,22 @@ function calculate() {
     body.rows[r].classList.remove('used', 'warn');
     body.rows[r].querySelector('.range').textContent = '';
     body.rows[r].querySelector('.ticks').textContent = '';
+    body.rows[r].querySelector('.vwap').textContent = '';
   }
   var warnings = [];
+  // VWAP: running total from the first row. Typical price = (H + L + C) / 3.
+  // Like an Apex rollup: sumPV += typical * volume; sumV += volume; VWAP = sumPV / sumV.
+  var sumPV = 0, sumV = 0, vwap = NaN, lastClose = NaN;
   all.forEach(function (c) {
     var tr = body.rows[c.row];
+    if (!isNaN(c.close)) lastClose = c.close;
+    if (!isNaN(c.close) && c.volume > 0) {
+      var typical = (c.high + c.low + c.close) / 3;
+      sumPV += typical * c.volume;
+      sumV += c.volume;
+      vwap = sumPV / sumV;
+      tr.querySelector('.vwap').textContent = vwap.toFixed(inst.decimals);
+    }
     var ticks = toTicks(c.high - c.low, inst.tickSize);
     tr.querySelector('.range').textContent = (ticks * inst.tickSize).toFixed(inst.decimals);
     tr.querySelector('.ticks').textContent = ticks;
@@ -348,6 +388,8 @@ function calculate() {
       (!isNaN(c.close) && (c.close > c.high || c.close < c.low));
     if (bad) { tr.classList.add('warn'); warnings.push(c.row + 1); }
   });
+
+  showVwap(vwap, lastClose, inst);
 
   $('errorMsg').textContent = '';
   if (candles.length === 0) {
