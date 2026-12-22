@@ -37,6 +37,13 @@
   .grid input:focus { background: #e8f0fe; box-shadow: inset 0 0 0 2px #2563eb; }
   .grid tr.used td.rownum { background: #2563eb; color: #ffffff; }
   .grid tr.warn td { background: #fde8e8; }
+  .signal { font-size: 28px; font-weight: 700; padding: 8px 12px; border-radius: 6px; display: inline-block; }
+  .sig-SHORT { background: #fde8e8; color: #b91c1c; }
+  .sig-LONG { background: #dcfce7; color: #15803d; }
+  .sig-SKIP { background: #fef3c7; color: #92400e; }
+  .sig-WAIT { background: #eef1f5; color: #3e4c59; }
+  .checks { list-style: none; padding: 0; margin: 8px 0 0; font-size: 14px; }
+  .checks li { margin: 2px 0; }
 </style>
 </head>
 <body>
@@ -65,6 +72,14 @@
         <input type="number" id="lossLimit" value="100" min="1">
       </label>
     </div>
+    <div class="row" style="margin-top:10px">
+      <label>Resistance line
+        <input type="number" id="resistance" step="0.01" placeholder="e.g. 81.51">
+      </label>
+      <label>Support line
+        <input type="number" id="support" step="0.01" placeholder="e.g. 81.03">
+      </label>
+    </div>
     <p class="muted" id="instrumentInfo"></p>
   </div>
 
@@ -86,7 +101,13 @@
 
   <!-- Results -->
   <div class="card hidden" id="resultsCard">
-    <h2>VWAP</h2>
+    <h2>Signal (last candle)</h2>
+    <div id="signalBox" class="signal sig-WAIT">WAIT</div>
+    <p id="signalWhy" style="font-size:16px; margin:8px 0 0"></p>
+    <ul class="checks" id="signalChecks"></ul>
+    <p class="muted">Trend = last 2 swing highs and lows. Down = lower high + lower low (sell at resistance). Up = higher high + higher low (buy at support). Check again each time a 5m candle closes.</p>
+
+    <h2 style="margin-top:16px">VWAP</h2>
     <div class="stats">
       <div><div class="muted">VWAP</div><div class="big" id="vwapValue"></div></div>
       <div><div class="muted">Last close</div><div class="big" id="lastClose"></div></div>
@@ -140,7 +161,7 @@ var SAMPLE = [
 
 var COLS = ['time', 'open', 'high', 'low', 'close', 'volume']; // editable columns, in order
 var VOL_COL = 5; // volume column index
-var SETTINGS = ['instrument', 'period', 'multA', 'multB', 'contracts', 'lossLimit'];
+var SETTINGS = ['instrument', 'period', 'multA', 'multB', 'contracts', 'lossLimit', 'resistance', 'support'];
 
 function $(id) { return document.getElementById(id); }
 
@@ -345,6 +366,93 @@ function showVwap(vwap, lastClose, inst) {
   else { side.textContent = 'Price on VWAP = no edge, wait'; side.style.color = '#616e7c'; }
 }
 
+// ---------------------------------------------------------------
+// Trend + pullback signal (same logic as the Apex version)
+// ---------------------------------------------------------------
+// Swing high = a candle whose high is above the candle before and after it.
+// Swing low  = a candle whose low is below the candle before and after it.
+function findSwings(candles) {
+  var highs = [], lows = [];
+  for (var i = 1; i < candles.length - 1; i++) {
+    var a = candles[i - 1], c = candles[i], b = candles[i + 1];
+    if (c.high > a.high && c.high >= b.high) highs.push(c.high);
+    if (c.low < a.low && c.low <= b.low) lows.push(c.low);
+  }
+  return { highs: highs, lows: lows };
+}
+
+// Apex: trend = (lastHigh < prevHigh && lastLow < prevLow) ? 'DOWN' : (... > ...) ? 'UP' : 'RANGE'
+function getTrend(candles) {
+  var s = findSwings(candles);
+  if (s.highs.length < 2 || s.lows.length < 2) return { trend: 'NONE' };
+  var t = {
+    prevHigh: s.highs[s.highs.length - 2], lastHigh: s.highs[s.highs.length - 1],
+    prevLow: s.lows[s.lows.length - 2], lastLow: s.lows[s.lows.length - 1]
+  };
+  t.trend = (t.lastHigh < t.prevHigh && t.lastLow < t.prevLow) ? 'DOWN'
+          : (t.lastHigh > t.prevHigh && t.lastLow > t.prevLow) ? 'UP' : 'RANGE';
+  return t;
+}
+
+function showSignal(all, vwap, inst) {
+  var d = inst.decimals;
+  var f = function (n) { return n.toFixed(d); };
+  var res = parseFloat($('resistance').value);
+  var sup = parseFloat($('support').value);
+  var c = all[all.length - 1];
+  var checks = [];
+  var signal = 'WAIT', why = '';
+  var mark = function (ok, text) { checks.push((ok ? '✅ ' : '❌ ') + text); return ok; };
+
+  var t = all.length ? getTrend(all) : { trend: 'NONE' };
+  if (t.trend === 'NONE') {
+    why = 'Not enough swings yet. Need 2 swing highs and 2 swing lows.';
+  } else {
+    var trendText = 'Trend ' + t.trend + ': highs ' + f(t.prevHigh) + ' → ' + f(t.lastHigh) + ', lows ' + f(t.prevLow) + ' → ' + f(t.lastLow);
+    if (t.trend === 'RANGE') {
+      checks.push('➖ ' + trendText);
+      why = 'No clear trend = no trade.';
+    } else if (!c || isNaN(c.close) || isNaN(c.open)) {
+      checks.push('✅ ' + trendText);
+      why = 'Last candle needs Open and Close.';
+    } else if (t.trend === 'DOWN') {
+      checks.push('✅ ' + trendText);
+      if (isNaN(res)) {
+        why = 'Downtrend. Type your resistance line to check for a short.';
+      } else {
+        // Apex: broken = close > resistance && close > vwap
+        var brokenUp = c.close > res && (isNaN(vwap) || c.close > vwap);
+        var touched = mark(c.high >= res, 'High ' + f(c.high) + ' reached resistance ' + f(res));
+        var below = mark(c.close < res, 'Closed below resistance (' + f(c.close) + ')');
+        var red = mark(c.close < c.open, 'Red candle (close under open)');
+        if (brokenUp) { signal = 'SKIP'; why = 'Closed above resistance and VWAP. Downtrend broken, no short.'; }
+        else if (touched && below && red) { signal = 'SHORT'; why = 'Pullback rejected at ' + f(res) + '. Sell.'; }
+        else { why = 'Downtrend. Wait for a red rejection candle at ' + f(res) + '.'; }
+      }
+    } else { // UP
+      checks.push('✅ ' + trendText);
+      if (isNaN(sup)) {
+        why = 'Uptrend. Type your support line to check for a long.';
+      } else {
+        var brokenDown = c.close < sup && (isNaN(vwap) || c.close < vwap);
+        var touchedS = mark(c.low <= sup, 'Low ' + f(c.low) + ' reached support ' + f(sup));
+        var above = mark(c.close > sup, 'Closed above support (' + f(c.close) + ')');
+        var green = mark(c.close > c.open, 'Green candle (close over open)');
+        if (brokenDown) { signal = 'SKIP'; why = 'Closed below support and VWAP. Uptrend broken, no long.'; }
+        else if (touchedS && above && green) { signal = 'LONG'; why = 'Pullback held at ' + f(sup) + '. Buy.'; }
+        else { why = 'Uptrend. Wait for a green rejection candle at ' + f(sup) + '.'; }
+      }
+    }
+  }
+  if (isNaN(vwap) && signal !== 'WAIT') checks.push('⚠️ No VWAP yet (add Volume), so only the line was checked.');
+
+  var box = $('signalBox');
+  box.textContent = signal;
+  box.className = 'signal sig-' + signal;
+  $('signalWhy').textContent = why;
+  $('signalChecks').innerHTML = checks.map(function (x) { return '<li>' + x + '</li>'; }).join('');
+}
+
 function calculate() {
   saveSettings();
   var symbol = $('instrument').value;
@@ -390,6 +498,7 @@ function calculate() {
   });
 
   showVwap(vwap, lastClose, inst);
+  showSignal(all, vwap, inst);
 
   $('errorMsg').textContent = '';
   if (candles.length === 0) {
